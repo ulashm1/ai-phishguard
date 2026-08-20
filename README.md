@@ -1,16 +1,48 @@
-# React + Vite
+# 🛡️ AI PhishGuard — Tehdit Yönetim Paneli
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Modern Web & Yapay Zeka Destekli Tehdit İstihbaratı ve URL Analiz Paneli.
 
-Currently, two official plugins are available:
+🌐 **Canlı Demo (Live App):** [https://ai-phishguard-ulas.netlify.app/](https://ai-phishguard-ulas.netlify.app/)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+---
 
-## React Compiler
+## 📌 Proje Özeti
+AI PhishGuard; şüpheli bağlantıları, oltalama (phishing) girişimlerini ve zararlı URL yapılarını analiz ederek güvenlik uzmanları için risk skorlaması ve yönetim imkanı sunan modern bir frontend uygulamasıdır.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
 
-## Expanding the ESLint configuration
+---
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## ✨ Temel Özellikler & CRUD Fonksiyonları
+* ➕ **Ekleme (Create):** Yeni hedef URL ve güvenlik notları girilerek otomatik AI risk analiziyle sisteme kaydedilir.
+* 📋 **Listeleme & Arama (Read):** Kayıtlı tüm URL'ler listelenir; gerçek zamanlı metin araması ve durum filtreleri (*Tümü, Phishing, Şüpheli, Güvenli*) ile filtrelenebilir.
+* ✏️ **Güncelleme (Update):** Mevcut kayıtların URL ve açıklama notları anlık olarak düzenlenebilir.
+* 🗑️ **Silme (Delete):** İncelenen veya geçersiz kalan kayıtlar listeden kalıcı olarak kaldırılabilir.
+* 💾 **Kalıcı Depolama (LocalStorage):** Sayfa yenilense dahi veriler tarayıcı önbelleğinde saklanır.
+* 📊 **Gerçek Zamanlı İstatistikler:** Toplam taranan URL ve tespit edilen tehdit sayıları üst panelde anlık hesaplanır.
+
+---
+
+## 🛠️ Kullanılan Teknolojiler
+* **Frontend:** React 18, Vite
+* **Stil & Tasarım:** Tailwind CSS, Lucide React (Icons)
+* **Veri Yönetimi:** React Hooks (`useState`, `useEffect`), LocalStorage
+* **Dağıtım (CI/CD):** Netlify & GitHub
+
+---
+
+## 🚀 Yerel Geliştirme Kurulumu
+
+Projeyi yerel makinenizde çalıştırmak için:
+
+```bash
+# Depoyu klonlayın
+git clone [https://github.com/ulashm1/ai-phishguard.git](https://github.com/ulashm1/ai-phishguard.git)
+
+# Proje dizinine geçin
+cd ai-phishguard
+
+# Bağımlılıkları yükleyin
+npm install
+
+# Geliştirici sunucusunu başlatın
+npm run dev
