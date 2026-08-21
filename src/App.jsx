@@ -270,7 +270,7 @@ export default function App() {
 
         {/* Footer */}
         <footer className="text-center text-xs text-slate-500 pt-4">
-          Social Office Yapay Zeka Programı 2. Hafta Projesi • Hazırlayan: Ulaş Mengütay
+          AI PhishGuard © 2026 — Geliştirici: Ulaş Mengütay
         </footer>
       </div>
     </div>
