@@ -1,278 +1,378 @@
-import React, { useState, useEffect } from 'react';
-import { ShieldCheck, ShieldAlert, ShieldX, Plus, Trash2, Edit3, Search, RefreshCw, ExternalLink } from 'lucide-react';
-
-const INITIAL_DATA = [
-  { id: '1', url: 'https://secure-login-bank-verify-auth.com/login?id=99283', riskScore: 92, status: 'Phishing', notes: 'Sahte banka arayüzü taklidi.', date: '2026-08-20' },
-  { id: '2', url: 'https://github.com', riskScore: 5, status: 'Güvenli', notes: 'Resmi geliştirici platformu.', date: '2026-08-19' },
-  { id: '3', url: 'http://192.168.1.1/update-firmware-now', riskScore: 78, status: 'Şüpheli', notes: 'Doğrudan IP kullanımı ve HTTP protokolü.', date: '2026-08-18' }
-];
+import { useState, useMemo, useRef, useCallback, useEffect } from 'react';
+import { useThreats } from './hooks/useThreats';
+import { exportThreatsAsCsv, exportThreatsAsJson } from './utils/exportUtils';
+import { Header } from './components/Header';
+import { ThreatForm } from './components/ThreatForm';
+import { FilterBar } from './components/FilterBar';
+import { ThreatTable } from './components/ThreatTable';
+import { ThreatDetailModal } from './components/ThreatDetailModal';
+import { Toast } from './components/Toast';
 
 export default function App() {
-  const [threats, setThreats] = useState(() => {
-    const saved = localStorage.getItem('ai_phishguard_threats');
-    return saved ? JSON.parse(saved) : INITIAL_DATA;
-  });
+  const {
+    threats,
+    addThreat,
+    updateThreat,
+    deleteThreat,
+    bulkDeleteThreats,
+    restoreThreat,
+    restoreMultipleThreats,
+    rescanThreat,
+    bulkRescanThreats,
+    rescanAll,
+    bulkAddThreats,
+    importThreats
+  } = useThreats();
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('risk-desc');
+  const [viewMode, setViewMode] = useState('table');
+
   const [formUrl, setFormUrl] = useState('');
   const [formNotes, setFormNotes] = useState('');
+  const [formError, setFormError] = useState('');
   const [editingId, setEditingId] = useState(null);
 
+  const [scanPulseKey, setScanPulseKey] = useState(0);
+  const [highlightedId, setHighlightedId] = useState(null);
+  const highlightTimerRef = useRef(null);
+
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [selectedThreatId, setSelectedThreatId] = useState(null);
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+  const searchInputRef = useRef(null);
+
+  const triggerHighlight = useCallback((id) => {
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    setHighlightedId(id);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedId(null);
+    }, 1500);
+  }, []);
+
+  const showToast = useCallback((message, onUndo = null) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), message, onUndo });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, onUndo ? 6000 : 3200);
+  }, []);
+
   useEffect(() => {
-    localStorage.setItem('ai_phishguard_threats', JSON.stringify(threats));
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  // '/' klavye kısayolu ile arama kutusuna odaklanma
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (
+        e.key === '/' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const stats = useMemo(() => {
+    const phishing = threats.filter((t) => t.status === 'Phishing').length;
+    const suspicious = threats.filter((t) => t.status === 'Şüpheli').length;
+    const safe = threats.filter((t) => t.status === 'Güvenli').length;
+    return { total: threats.length, phishing, suspicious, safe };
   }, [threats]);
 
-  // Kural Tabanlı Yapay Zeka Risk Analizi Simülasyonu
-  const analyzeRisk = (url) => {
-    let score = 10;
-    if (url.length > 50) score += 30;
-    if (!url.startsWith('https://')) score += 25;
-    if (url.includes('@') || url.includes('-') || url.includes('=')) score += 20;
-    if (/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(url)) score += 35;
+  const filteredAndSortedThreats = useMemo(() => {
+    const query = search.trim().toLowerCase();
 
-    score = Math.min(score, 99);
-    let status = 'Güvenli';
-    if (score >= 70) status = 'Phishing';
-    else if (score >= 40) status = 'Şüpheli';
+    const filtered = threats.filter((item) => {
+      const matchesFilter = filter === 'ALL' || item.status === filter;
+      if (!matchesFilter) return false;
+      if (!query) return true;
 
-    return { score, status };
-  };
+      const reasonMatch = (item.reasons || []).some((r) =>
+        r.label.toLowerCase().includes(query)
+      );
+      return (
+        item.url.toLowerCase().includes(query) ||
+        item.notes.toLowerCase().includes(query) ||
+        reasonMatch
+      );
+    });
+
+    return [...filtered].sort((a, b) => {
+      switch (sortBy) {
+        case 'risk-asc':
+          return a.riskScore - b.riskScore;
+        case 'date-desc':
+          return b.date.localeCompare(a.date);
+        case 'url-asc':
+          return a.url.localeCompare(b.url);
+        case 'risk-desc':
+        default:
+          return b.riskScore - a.riskScore;
+      }
+    });
+  }, [threats, search, filter, sortBy]);
+
+  const selectedThreat = useMemo(
+    () => threats.find((item) => item.id === selectedThreatId) || null,
+    [threats, selectedThreatId]
+  );
 
   const handleAddOrUpdate = (e) => {
     e.preventDefault();
-    if (!formUrl.trim()) return;
+    setFormError('');
 
     if (editingId) {
-      // GÜNCELLEME (Update)
-      setThreats(threats.map(item => {
-        if (item.id === editingId) {
-          const { score, status } = analyzeRisk(formUrl);
-          return { ...item, url: formUrl, notes: formNotes, riskScore: score, status };
-        }
-        return item;
-      }));
+      const targetId = editingId;
+      const result = updateThreat(targetId, formUrl, formNotes);
+      if (!result.ok) {
+        setFormError(result.error);
+        return;
+      }
       setEditingId(null);
-    } else {
-      // EKLEME (Create)
-      const { score, status } = analyzeRisk(formUrl);
-      const newThreat = {
-        id: Date.now().toString(),
-        url: formUrl,
-        riskScore: score,
-        status,
-        notes: formNotes || 'Otomatik AI taraması tamamlandı.',
-        date: new Date().toISOString().split('T')[0]
-      };
-      setThreats([newThreat, ...threats]);
+      setFormUrl('');
+      setFormNotes('');
+      setScanPulseKey((k) => k + 1);
+      triggerHighlight(targetId);
+      showToast('Tehdit kaydı güncellendi ve yeniden analiz edildi.');
+      return;
+    }
+
+    const result = addThreat(formUrl, formNotes);
+    if (!result.ok) {
+      setFormError(result.error);
+      return;
     }
     setFormUrl('');
     setFormNotes('');
+    setScanPulseKey((k) => k + 1);
+    triggerHighlight(result.threat.id);
+    showToast(`URL tarandı: %${result.threat.riskScore} (${result.threat.status})`);
+  };
+
+  const handleBulkSubmit = (rawText) => {
+    const { added, skipped, invalid } = bulkAddThreats(rawText);
+    const parts = [`${added} URL eklendi`];
+    if (skipped > 0) parts.push(`${skipped} mükerrer atlandı`);
+    if (invalid > 0) parts.push(`${invalid} geçersiz satır`);
+    if (added > 0) setScanPulseKey((k) => k + 1);
+    showToast(`Toplu tarama: ${parts.join(', ')}.`);
+  };
+
+  const handleImportJson = (parsed, parseError) => {
+    if (parseError) {
+      showToast(parseError);
+      return;
+    }
+    const result = importThreats(parsed);
+    if (!result.ok) {
+      showToast(result.error);
+      return;
+    }
+    const parts = [`${result.added} kayıt içe aktarıldı`];
+    if (result.skipped > 0) parts.push(`${result.skipped} mükerrer atlandı`);
+    if (result.invalid > 0) parts.push(`${result.invalid} geçersiz`);
+    showToast(`JSON Yükleme: ${parts.join(', ')}.`);
   };
 
   const handleEdit = (item) => {
     setEditingId(item.id);
     setFormUrl(item.url);
     setFormNotes(item.notes);
+    setFormError('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCancelEdit = () => {
+    setEditingId(null);
+    setFormUrl('');
+    setFormNotes('');
+    setFormError('');
   };
 
   const handleDelete = (id) => {
-    // SİLME (Delete)
-    setThreats(threats.filter(item => item.id !== id));
+    const removed = deleteThreat(id);
+    if (!removed) return;
+
+    if (editingId === id) handleCancelEdit();
+    if (selectedThreatId === id) setSelectedThreatId(null);
+    setSelectedIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+
+    showToast('Kayıt listeden silindi.', () => {
+      restoreThreat(removed.item, removed.index);
+    });
   };
 
-  // LİSTELEME & FİLTRELEME (Read)
-  const filteredThreats = threats.filter(item => {
-    const matchesSearch = item.url.toLowerCase().includes(search.toLowerCase()) || 
-                          item.notes.toLowerCase().includes(search.toLowerCase());
-    const matchesFilter = filter === 'ALL' || item.status === filter;
-    return matchesSearch && matchesFilter;
-  });
+  const handleToggleSelect = (id) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case 'Phishing':
-        return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-800"><ShieldX size={14} /> Phishing</span>;
-      case 'Şüpheli':
-        return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800"><ShieldAlert size={14} /> Şüpheli</span>;
-      default:
-        return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800"><ShieldCheck size={14} /> Güvenli</span>;
+  const handleToggleSelectAll = () => {
+    const allSelected =
+      filteredAndSortedThreats.length > 0 &&
+      filteredAndSortedThreats.every((item) => selectedIds.has(item.id));
+
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(filteredAndSortedThreats.map((item) => item.id)));
     }
   };
 
+  const handleBulkRescan = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    bulkRescanThreats(ids);
+    setScanPulseKey((k) => k + 1);
+    showToast(`${ids.length} seçili kayıt yeniden analiz edildi.`);
+    setSelectedIds(new Set());
+  };
+
+  const handleBulkDelete = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    const removedEntries = bulkDeleteThreats(ids);
+    if (removedEntries.length === 0) return;
+
+    if (editingId && selectedIds.has(editingId)) handleCancelEdit();
+    if (selectedThreatId && selectedIds.has(selectedThreatId)) setSelectedThreatId(null);
+    setSelectedIds(new Set());
+
+    showToast(`${removedEntries.length} kayıt silindi.`, () => {
+      restoreMultipleThreats(removedEntries);
+    });
+  };
+
+  const handleRescan = (id) => {
+    rescanThreat(id);
+    triggerHighlight(id);
+    showToast('Kayıt güncel kurallarla yeniden tarandı.');
+  };
+
+  const handleRescanAll = () => {
+    rescanAll();
+    setScanPulseKey((k) => k + 1);
+    showToast(`${threats.length} kayıt yeniden analiz edildi.`);
+  };
+
+  const handleCopyDefanged = (_safeUrl, failed = false) => {
+    showToast(
+      failed
+        ? 'Panoya kopyalanamadı. Tarayıcı iznini kontrol edin.'
+        : 'URL güvenli (defang) formatta panoya kopyalandı.'
+    );
+  };
+
+  const handleExportCsv = () => {
+    exportThreatsAsCsv(filteredAndSortedThreats);
+    showToast(`${filteredAndSortedThreats.length} kayıt CSV olarak indirildi.`);
+  };
+
+  const handleExportJson = () => {
+    exportThreatsAsJson(filteredAndSortedThreats);
+    showToast(`${filteredAndSortedThreats.length} kayıt JSON olarak indirildi.`);
+  };
+
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 p-4 md:p-8 font-sans">
+    <div className="min-h-screen text-slate-100 p-4 md:p-8 font-sans">
       <div className="max-w-6xl mx-auto space-y-6">
-        
-        {/* Üst Başlık & İstatistikler */}
-        <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-800">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-bold text-cyan-400">
-              AI PhishGuard — Tehdit Yönetim Paneli
-            </h1>
-            <p className="text-sm text-slate-400 mt-1">
-              Modern Web & Yapay Zeka Tehdit İstihbaratı ve CRUD Kontrol Paneli
-            </p>
-          </div>
-          <div className="flex gap-3">
-            <div className="bg-slate-800 px-4 py-2 rounded-lg border border-slate-700 text-center">
-              <div className="text-xs text-slate-400">Toplam Kayıt</div>
-              <div className="text-lg font-bold text-cyan-400">{threats.length}</div>
-            </div>
-            <div className="bg-slate-800 px-4 py-2 rounded-lg border border-slate-700 text-center">
-              <div className="text-xs text-slate-400">Tehdit/Phishing</div>
-              <div className="text-lg font-bold text-red-400">{threats.filter(t => t.status === 'Phishing').length}</div>
-            </div>
-          </div>
-        </header>
+        <Header
+          stats={stats}
+          activeFilter={filter}
+          onSelectFilter={setFilter}
+          onExportCsv={handleExportCsv}
+          onExportJson={handleExportJson}
+          onImportJson={handleImportJson}
+          onRescanAll={handleRescanAll}
+        />
 
-        {/* Ekleme / Güncelleme Formu (Create / Update) */}
-        <div className="bg-slate-800/80 p-6 rounded-xl border border-slate-700 backdrop-blur-sm shadow-xl">
-          <h2 className="text-lg font-semibold mb-4 text-slate-200 flex items-center gap-2">
-            {editingId ? <Edit3 className="text-amber-400" size={20} /> : <Plus className="text-cyan-400" size={20} />}
-            {editingId ? 'Tehdit Kaydını Güncelle' : 'Yeni URL Tara ve Listeye Ekle'}
-          </h2>
-          <form onSubmit={handleAddOrUpdate} className="grid grid-cols-1 md:grid-cols-12 gap-4">
-            <div className="md:col-span-6">
-              <label className="block text-xs font-medium text-slate-300 mb-1">Web Sitesi / URL</label>
-              <input
-                type="text"
-                placeholder="https://example.com/login"
-                value={formUrl}
-                onChange={(e) => setFormUrl(e.target.value)}
-                required
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-              />
-            </div>
-            <div className="md:col-span-4">
-              <label className="block text-xs font-medium text-slate-300 mb-1">Açıklama / Güvenlik Notu</label>
-              <input
-                type="text"
-                placeholder="örn: Şüpheli SMS yönlendirmesi"
-                value={formNotes}
-                onChange={(e) => setFormNotes(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3.5 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-              />
-            </div>
-            <div className="md:col-span-2 flex items-end gap-2">
-              <button
-                type="submit"
-                className={`w-full py-2 px-4 rounded-lg font-semibold text-sm transition flex items-center justify-center gap-1.5 ${
-                  editingId ? 'bg-amber-600 hover:bg-amber-500 text-white' : 'bg-cyan-600 hover:bg-cyan-500 text-white'
-                }`}
-              >
-                {editingId ? 'Güncelle' : 'Tara & Ekle'}
-              </button>
-              {editingId && (
-                <button
-                  type="button"
-                  onClick={() => { setEditingId(null); setFormUrl(''); setFormNotes(''); }}
-                  className="bg-slate-700 hover:bg-slate-600 text-slate-300 px-3 py-2 rounded-lg text-sm"
-                >
-                  İptal
-                </button>
-              )}
-            </div>
-          </form>
-        </div>
+        <ThreatForm
+          editingId={editingId}
+          formUrl={formUrl}
+          formNotes={formNotes}
+          formError={formError}
+          scanPulseKey={scanPulseKey}
+          onUrlChange={(val) => {
+            setFormUrl(val);
+            if (formError) setFormError('');
+          }}
+          onNotesChange={setFormNotes}
+          onSubmit={handleAddOrUpdate}
+          onCancelEdit={handleCancelEdit}
+          onBulkSubmit={handleBulkSubmit}
+        />
 
-        {/* Filtre ve Arama Çubuğu */}
-        <div className="flex flex-col md:flex-row gap-3 justify-between items-stretch md:items-center">
-          <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-2.5 text-slate-500" size={18} />
-            <input
-              type="text"
-              placeholder="URL veya açıklamalarda ara..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-lg pl-10 pr-4 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-            />
-          </div>
-          <div className="flex gap-2">
-            {['ALL', 'Phishing', 'Şüpheli', 'Güvenli'].map((item) => (
-              <button
-                key={item}
-                onClick={() => setFilter(item)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-                  filter === item 
-                    ? 'bg-cyan-600 text-white shadow-lg shadow-cyan-600/30' 
-                    : 'bg-slate-800 text-slate-400 hover:bg-slate-700 border border-slate-700'
-                }`}
-              >
-                {item === 'ALL' ? 'Tümü' : item}
-              </button>
-            ))}
-          </div>
-        </div>
+        <FilterBar
+          search={search}
+          onSearchChange={setSearch}
+          searchInputRef={searchInputRef}
+          filter={filter}
+          onFilterChange={setFilter}
+          sortBy={sortBy}
+          onSortChange={setSortBy}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          visibleCount={filteredAndSortedThreats.length}
+          counts={stats}
+        />
 
-        {/* Tablo / Liste Görünümü (Read & Delete & Edit) */}
-        <div className="bg-slate-800/80 rounded-xl border border-slate-700 overflow-hidden shadow-xl">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-300">
-              <thead className="bg-slate-900/60 text-xs uppercase font-semibold text-slate-400 border-b border-slate-700">
-                <tr>
-                  <th className="px-6 py-3.5">Hedef URL</th>
-                  <th className="px-6 py-3.5">AI Risk Skoru</th>
-                  <th className="px-6 py-3.5">Durum</th>
-                  <th className="px-6 py-3.5">Açıklama</th>
-                  <th className="px-6 py-3.5">Tarih</th>
-                  <th className="px-6 py-3.5 text-right">İşlemler</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-700/60">
-                {filteredThreats.length > 0 ? (
-                  filteredThreats.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-700/30 transition">
-                      <td className="px-6 py-4 font-mono text-xs text-slate-200 break-all max-w-xs">
-                        <div className="flex items-center gap-1.5">
-                          {item.url}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <span className={`font-bold ${item.riskScore >= 70 ? 'text-red-400' : item.riskScore >= 40 ? 'text-amber-400' : 'text-emerald-400'}`}>
-                            %{item.riskScore}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4">{getStatusBadge(item.status)}</td>
-                      <td className="px-6 py-4 text-slate-400 text-xs">{item.notes}</td>
-                      <td className="px-6 py-4 text-slate-500 text-xs">{item.date}</td>
-                      <td className="px-6 py-4 text-right space-x-2">
-                        <button
-                          onClick={() => handleEdit(item)}
-                          className="p-1.5 bg-slate-700/60 hover:bg-amber-600/30 text-amber-400 rounded-md transition"
-                          title="Düzenle"
-                        >
-                          <Edit3 size={15} />
-                        </button>
-                        <button
-                          onClick={() => handleDelete(item.id)}
-                          className="p-1.5 bg-slate-700/60 hover:bg-red-600/30 text-red-400 rounded-md transition"
-                          title="Sil"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan="6" className="px-6 py-8 text-center text-slate-500">
-                      Kayıt bulunamadı. Yeni bir URL ekleyin veya arama filtrenizi temizleyin.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <ThreatTable
+          threats={filteredAndSortedThreats}
+          viewMode={viewMode}
+          highlightedId={highlightedId}
+          hasActiveFilters={Boolean(search.trim()) || filter !== 'ALL'}
+          onClearFilters={() => {
+            setSearch('');
+            setFilter('ALL');
+          }}
+          selectedIds={selectedIds}
+          onToggleSelect={handleToggleSelect}
+          onToggleSelectAll={handleToggleSelectAll}
+          onClearSelection={() => setSelectedIds(new Set())}
+          onBulkRescan={handleBulkRescan}
+          onBulkDelete={handleBulkDelete}
+          onSelectDetail={(item) => setSelectedThreatId(item.id)}
+          onEdit={handleEdit}
+          onDelete={handleDelete}
+          onRescan={handleRescan}
+          onCopyDefanged={handleCopyDefanged}
+        />
 
-        {/* Footer */}
         <footer className="text-center text-xs text-slate-500 pt-4">
           AI PhishGuard © 2026 — Geliştirici: Ulaş Mengütay
         </footer>
       </div>
+
+      <ThreatDetailModal
+        key={selectedThreat?.id || 'closed'}
+        threat={selectedThreat}
+        onClose={() => setSelectedThreatId(null)}
+        onCopyDefanged={handleCopyDefanged}
+      />
+
+      <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }
