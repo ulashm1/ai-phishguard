@@ -27,11 +27,16 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('risk-desc');
+  const [viewMode, setViewMode] = useState('table');
 
   const [formUrl, setFormUrl] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [formError, setFormError] = useState('');
   const [editingId, setEditingId] = useState(null);
+
+  const [scanPulseKey, setScanPulseKey] = useState(0);
+  const [highlightedId, setHighlightedId] = useState(null);
+  const highlightTimerRef = useRef(null);
 
   const [selectedIds, setSelectedIds] = useState(() => new Set());
   const [selectedThreatId, setSelectedThreatId] = useState(null);
@@ -39,9 +44,17 @@ export default function App() {
   const toastTimerRef = useRef(null);
   const searchInputRef = useRef(null);
 
+  const triggerHighlight = useCallback((id) => {
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    setHighlightedId(id);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedId(null);
+    }, 1500);
+  }, []);
+
   const showToast = useCallback((message, onUndo = null) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    setToast({ message, onUndo });
+    setToast({ id: Date.now(), message, onUndo });
     toastTimerRef.current = setTimeout(() => {
       setToast(null);
     }, onUndo ? 6000 : 3200);
@@ -50,6 +63,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     };
   }, []);
 
@@ -121,7 +135,8 @@ export default function App() {
     setFormError('');
 
     if (editingId) {
-      const result = updateThreat(editingId, formUrl, formNotes);
+      const targetId = editingId;
+      const result = updateThreat(targetId, formUrl, formNotes);
       if (!result.ok) {
         setFormError(result.error);
         return;
@@ -129,6 +144,8 @@ export default function App() {
       setEditingId(null);
       setFormUrl('');
       setFormNotes('');
+      setScanPulseKey((k) => k + 1);
+      triggerHighlight(targetId);
       showToast('Tehdit kaydı güncellendi ve yeniden analiz edildi.');
       return;
     }
@@ -140,6 +157,8 @@ export default function App() {
     }
     setFormUrl('');
     setFormNotes('');
+    setScanPulseKey((k) => k + 1);
+    triggerHighlight(result.threat.id);
     showToast(`URL tarandı: %${result.threat.riskScore} (${result.threat.status})`);
   };
 
@@ -148,6 +167,7 @@ export default function App() {
     const parts = [`${added} URL eklendi`];
     if (skipped > 0) parts.push(`${skipped} mükerrer atlandı`);
     if (invalid > 0) parts.push(`${invalid} geçersiz satır`);
+    if (added > 0) setScanPulseKey((k) => k + 1);
     showToast(`Toplu tarama: ${parts.join(', ')}.`);
   };
 
@@ -225,6 +245,7 @@ export default function App() {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
     bulkRescanThreats(ids);
+    setScanPulseKey((k) => k + 1);
     showToast(`${ids.length} seçili kayıt yeniden analiz edildi.`);
     setSelectedIds(new Set());
   };
@@ -246,11 +267,13 @@ export default function App() {
 
   const handleRescan = (id) => {
     rescanThreat(id);
+    triggerHighlight(id);
     showToast('Kayıt güncel kurallarla yeniden tarandı.');
   };
 
   const handleRescanAll = () => {
     rescanAll();
+    setScanPulseKey((k) => k + 1);
     showToast(`${threats.length} kayıt yeniden analiz edildi.`);
   };
 
@@ -273,10 +296,12 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8 font-sans">
+    <div className="min-h-screen text-slate-100 p-4 md:p-8 font-sans">
       <div className="max-w-6xl mx-auto space-y-6">
         <Header
           stats={stats}
+          activeFilter={filter}
+          onSelectFilter={setFilter}
           onExportCsv={handleExportCsv}
           onExportJson={handleExportJson}
           onImportJson={handleImportJson}
@@ -288,6 +313,7 @@ export default function App() {
           formUrl={formUrl}
           formNotes={formNotes}
           formError={formError}
+          scanPulseKey={scanPulseKey}
           onUrlChange={(val) => {
             setFormUrl(val);
             if (formError) setFormError('');
@@ -306,11 +332,16 @@ export default function App() {
           onFilterChange={setFilter}
           sortBy={sortBy}
           onSortChange={setSortBy}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          visibleCount={filteredAndSortedThreats.length}
           counts={stats}
         />
 
         <ThreatTable
           threats={filteredAndSortedThreats}
+          viewMode={viewMode}
+          highlightedId={highlightedId}
           hasActiveFilters={Boolean(search.trim()) || filter !== 'ALL'}
           onClearFilters={() => {
             setSearch('');

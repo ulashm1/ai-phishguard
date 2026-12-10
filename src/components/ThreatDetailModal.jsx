@@ -20,6 +20,62 @@ function SeverityIcon({ severity }) {
   return <Info size={15} className="text-cyan-400 shrink-0 mt-0.5" />;
 }
 
+function RiskGauge({ score }) {
+  const [animatedScore, setAnimatedScore] = useState(0);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      setAnimatedScore(score);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [score]);
+
+  const radius = 34;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (animatedScore / 100) * circumference;
+
+  const strokeColor =
+    score >= 70 ? '#f87171' : score >= 40 ? '#fbbf24' : '#34d399';
+  const textColor =
+    score >= 70 ? 'text-red-400' : score >= 40 ? 'text-amber-400' : 'text-emerald-400';
+
+  return (
+    <div className="relative inline-flex items-center justify-center w-24 h-24 shrink-0">
+      <svg className="w-24 h-24 -rotate-90" viewBox="0 0 84 84" aria-hidden="true">
+        <circle
+          cx="42"
+          cy="42"
+          r={radius}
+          fill="none"
+          stroke="rgba(30, 41, 59, 0.9)"
+          strokeWidth="7"
+        />
+        <circle
+          cx="42"
+          cy="42"
+          r={radius}
+          fill="none"
+          stroke={strokeColor}
+          strokeWidth="7"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          style={{
+            transition: 'stroke-dashoffset 0.7s cubic-bezier(0.16, 1, 0.3, 1)',
+            filter: `drop-shadow(0 0 6px ${strokeColor}55)`
+          }}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className={`text-xl font-bold tabular-nums leading-none ${textColor}`}>
+          %{score}
+        </span>
+        <span className="text-[9px] uppercase tracking-wider text-slate-500 mt-1">Risk</span>
+      </div>
+    </div>
+  );
+}
+
 export function ThreatDetailModal({ threat, onClose, onCopyDefanged }) {
   const [aiReport, setAiReport] = useState(null);
   const [aiLoading, setAiLoading] = useState(false);
@@ -63,17 +119,17 @@ export function ThreatDetailModal({ threat, onClose, onCopyDefanged }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 animate-backdrop-in"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="detail-modal-title"
     >
       <div
-        className="w-full max-w-2xl bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/60">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-950/70">
           <div className="flex items-center gap-3">
             <h3 id="detail-modal-title" className="text-base font-semibold text-slate-100">
               URL Risk Analiz Raporu
@@ -91,9 +147,9 @@ export function ThreatDetailModal({ threat, onClose, onCopyDefanged }) {
         </div>
 
         <div className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
-          {/* Defanged URL & Skor */}
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center bg-slate-950/70 p-4 rounded-xl border border-slate-800">
-            <div className="md:col-span-9 space-y-1">
+          {/* Defanged URL & Animasyonlu Risk Kadranı */}
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-slate-950/75 p-4 rounded-xl border border-slate-800">
+            <div className="space-y-1.5 min-w-0 flex-1">
               <div className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
                 Güvenli Gösterim (Defanged URL)
               </div>
@@ -111,7 +167,7 @@ export function ThreatDetailModal({ threat, onClose, onCopyDefanged }) {
                   type="button"
                   onClick={handleDeepAnalysis}
                   disabled={aiLoading}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-md bg-violet-600/20 hover:bg-violet-600/35 text-violet-300 border border-violet-500/30 disabled:opacity-50 transition"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-md bg-violet-600/20 hover:bg-violet-600/35 active:scale-95 text-violet-300 border border-violet-500/30 disabled:opacity-50 transition"
                 >
                   {aiLoading ? (
                     <Loader2 size={13} className="animate-spin" />
@@ -122,25 +178,12 @@ export function ThreatDetailModal({ threat, onClose, onCopyDefanged }) {
                 </button>
               </div>
             </div>
-            <div className="md:col-span-3 md:text-right">
-              <div className="text-[11px] uppercase tracking-wider text-slate-400">Risk Skoru</div>
-              <div
-                className={`text-3xl font-bold ${
-                  threat.riskScore >= 70
-                    ? 'text-red-400'
-                    : threat.riskScore >= 40
-                    ? 'text-amber-400'
-                    : 'text-emerald-400'
-                }`}
-              >
-                %{threat.riskScore}
-              </div>
-            </div>
+            <RiskGauge score={threat.riskScore} />
           </div>
 
           {/* AI Derin Analiz Sonucu */}
           {aiReport && (
-            <div className="bg-violet-950/30 border border-violet-500/30 rounded-xl p-4 space-y-2">
+            <div className="bg-violet-950/30 border border-violet-500/30 rounded-xl p-4 space-y-2 animate-fade-in-up">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-violet-300">
                   <Sparkles size={14} />
@@ -173,7 +216,7 @@ export function ThreatDetailModal({ threat, onClose, onCopyDefanged }) {
               </div>
               <div className="bg-slate-950/60 border border-slate-800 rounded-lg p-3">
                 <div className="text-slate-500">Entropi</div>
-                <div className="font-mono text-slate-200 mt-0.5">
+                <div className="font-mono text-slate-200 mt-0.5 tabular-nums">
                   {meta.entropy !== undefined ? `${meta.entropy} bit` : '-'}
                 </div>
               </div>
@@ -198,7 +241,7 @@ export function ThreatDetailModal({ threat, onClose, onCopyDefanged }) {
                       <span>{reason.label}</span>
                     </div>
                     <span
-                      className={`font-mono font-semibold shrink-0 px-2 py-0.5 rounded ${
+                      className={`font-mono font-semibold shrink-0 px-2 py-0.5 rounded tabular-nums ${
                         reason.severity === 'high'
                           ? 'bg-red-500/15 text-red-300'
                           : reason.severity === 'medium'
